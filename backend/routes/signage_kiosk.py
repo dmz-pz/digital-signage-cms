@@ -23,11 +23,13 @@ def find_or_autoregister_device(
     db: Session,
     ip_address: str,
     device_code: Optional[str] = None,
+    referer: str = "",
 ) -> tuple[Device, bool]:
     """
-    Busca la pantalla por `device_code` (prioridad) o por `ip_address`.
-    Si es la primera vez que se conecta en la red, la auto-registra estilo Screenly
-    para que aparezca inmediatamente en el Dashboard lista para ser asignada.
+    Busca la pantalla por `device_code` si fue provisto; solo usa `ip_address`
+    cuando la pantalla NO tiene `device_code` explícito.
+    Así múltiples pantallas en el mismo equipo (localhost) o tras un repetidor NAT
+    se registran y administran de forma 100% independiente.
     """
     clean_code = (device_code or "").strip()
     clean_ip = (ip_address or "").strip()
@@ -35,37 +37,39 @@ def find_or_autoregister_device(
     device: Optional[Device] = None
     if clean_code:
         device = db.query(Device).filter(Device.device_code == clean_code).first()
-
-    if not device and clean_ip:
-        device = db.query(Device).filter(Device.ip_address == clean_ip).first()
+    elif clean_ip:
+        # Solo buscar por IP cuando la pantalla no envió ?device=CODIGO
+        auto_code = f"SCREEN-{clean_ip.replace('.', '-').replace(':', '-')}"
+        device = (
+            db.query(Device)
+            .filter((Device.device_code == auto_code) | (Device.ip_address == clean_ip))
+            .first()
+        )
 
     now = datetime.now(timezone.utc)
     created = False
 
     if not device:
         generated_code = clean_code or f"SCREEN-{clean_ip.replace('.', '-').replace(':', '-') or 'LOCAL'}"
-        # Asegurar unicidad de código si hubiera colisión
-        existing_code = db.query(Device).filter(Device.device_code == generated_code).first()
-        if existing_code:
-            device = existing_code
-        else:
-            inferred_type = (
-                "turn_display"
-                if any(k in generated_code.lower() for k in ("turno", "tv", "cola", "dept"))
-                else "price_checker"
-            )
-            device = Device(
-                device_code=generated_code,
-                ip_address=clean_ip or None,
-                name=f"Pantalla Detectada ({clean_code or clean_ip or 'Local'})",
-                device_type=inferred_type,
-                is_online=True,
-                last_seen=now,
-                sync_status="synced",
-                sync_progress=100,
-            )
-            db.add(device)
-            created = True
+        is_turnos = (
+            "/turnos" in referer.lower()
+            or any(k in generated_code.lower() for k in ("turno", "tv", "cola", "dept"))
+        )
+        inferred_type = "turn_display" if is_turnos else "price_checker"
+        label_prefix = "Pantalla Turnos" if is_turnos else "Verificador"
+
+        device = Device(
+            device_code=generated_code,
+            ip_address=clean_ip or None,
+            name=f"{label_prefix} ({clean_code or clean_ip or 'Local'})",
+            device_type=inferred_type,
+            is_online=True,
+            last_seen=now,
+            sync_status="synced",
+            sync_progress=100,
+        )
+        db.add(device)
+        created = True
 
     if clean_ip:
         device.ip_address = clean_ip
@@ -96,7 +100,8 @@ async def get_signage_manifest(
     client_ip = request.client.host if request.client else "127.0.0.1"
     effective_ip = ip if (ip and ip != "127.0.0.1") else (ip or client_ip)
 
-    device, created = find_or_autoregister_device(db, effective_ip, device_code)
+    referer = request.headers.get("referer", "")
+    device, created = find_or_autoregister_device(db, effective_ip, device_code, referer=referer)
     if created:
         await realtime_hub.broadcast_admin(
             "device_discovered",
@@ -214,7 +219,8 @@ async def report_signage_status(payload: KioskStatusPayload, request: Request, d
         else (payload.ip_address or client_ip)
     )
 
-    device, _ = find_or_autoregister_device(db, effective_ip, payload.device_code)
+    referer = request.headers.get("referer", "")
+    device, _ = find_or_autoregister_device(db, effective_ip, payload.device_code, referer=referer)
     device.sync_status = payload.sync_status
     device.sync_progress = payload.sync_progress
     if payload.playlist_version is not None:
@@ -247,7 +253,8 @@ async def stream_signage_events(
 ):
     client_ip = request.client.host if request.client else "127.0.0.1"
     effective_ip = ip if (ip and ip != "127.0.0.1") else (ip or client_ip)
-    device, _ = find_or_autoregister_device(db, effective_ip, device_code)
+    referer = request.headers.get("referer", "")
+    device, _ = find_or_autoregister_device(db, effective_ip, device_code, referer=referer)
     resolved_code = device.device_code
     resolved_ip = device.ip_address or effective_ip
     device_id = device.id

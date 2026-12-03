@@ -27,8 +27,11 @@ class RealtimeHub:
 
     def is_device_connected(self, ip_address: Optional[str], device_code: Optional[str]) -> bool:
         for conn in self._kiosks.values():
-            if device_code and conn.device_code and conn.device_code == device_code:
-                return True
+            # Si la conexión reportó device_code, comparar estrictamente por código
+            if conn.device_code and device_code:
+                if conn.device_code == device_code:
+                    return True
+                continue
             if ip_address and conn.ip_address and conn.ip_address == ip_address:
                 return True
         return False
@@ -104,9 +107,11 @@ class RealtimeHub:
             for conn in self._kiosks.values():
                 if conn.conn_id in seen_ids:
                     continue
-                code_match = bool(dev_code and conn.device_code and conn.device_code == dev_code)
-                ip_match = bool(ip_addr and conn.ip_address and conn.ip_address == ip_addr)
-                if code_match or ip_match:
+                if conn.device_code and dev_code:
+                    is_match = conn.device_code == dev_code
+                else:
+                    is_match = bool(ip_addr and conn.ip_address and conn.ip_address == ip_addr)
+                if is_match:
                     matched_conns.append(conn)
                     seen_ids.add(conn.conn_id)
 
