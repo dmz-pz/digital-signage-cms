@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+
+# Environment
+.env
+
+# Media storage (uploaded files)
+backend/storage/media/*
+!backend/storage/media/.gitkeep
+
+# Database local volumes
+postgres_data/
+
+# Node / Frontend
+dashboard/node_modules/
+dashboard/dist/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/

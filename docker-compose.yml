@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: signage-cms-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-signage_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-signage_secret_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-digital_signage_cms}
+      TZ: America/Caracas
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - signage_pg_data:/var/lib/postgresql/data
+      - ./backend/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-signage_admin} -d ${POSTGRES_DB:-digital_signage_cms}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  adminer:
+    image: adminer:4
+    container_name: signage-cms-adminer
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${ADMINER_PORT:-8085}:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+
+volumes:
+  signage_pg_data:
