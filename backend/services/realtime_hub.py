@@ -8,6 +8,7 @@ from typing import Any, AsyncGenerator, Optional
 @dataclass
 class KioskConnection:
     conn_id: str
+    device_id: Optional[int]
     ip_address: str
     device_code: str
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=64))
@@ -18,16 +19,24 @@ class RealtimeHub:
     Motor central Server-Sent Events (SSE):
     1. Canal para pantallas Kiosco (`/api/v1/signage/stream`): envía `sync_playlist` y `force_reload`.
     2. Canal para el Dashboard Administrativo (`/api/v1/admin/events`): actualiza en vivo el estado
-       online/offline, auto-registro de equipos y barras de progreso de descarga.
+       online/offline, solicitudes pendientes de aprobación y barras de progreso de descarga.
     """
 
     def __init__(self) -> None:
         self._kiosks: dict[str, KioskConnection] = {}
         self._admins: dict[str, asyncio.Queue] = {}
 
-    def is_device_connected(self, ip_address: Optional[str], device_code: Optional[str]) -> bool:
+    def is_device_connected(
+        self,
+        ip_address: Optional[str],
+        device_code: Optional[str],
+        device_id: Optional[int] = None,
+    ) -> bool:
         for conn in self._kiosks.values():
-            # Si la conexión reportó device_code, comparar estrictamente por código
+            if device_id is not None and conn.device_id is not None:
+                if conn.device_id == device_id:
+                    return True
+                continue
             if conn.device_code and device_code:
                 if conn.device_code == device_code:
                     return True
@@ -43,16 +52,21 @@ class RealtimeHub:
         self,
         ip_address: str,
         device_code: str = "",
+        device_id: Optional[int] = None,
         on_disconnect: Optional[Any] = None,
     ) -> AsyncGenerator[str, None]:
         conn_id = str(uuid.uuid4())
         conn = KioskConnection(
             conn_id=conn_id,
+            device_id=device_id,
             ip_address=ip_address or "",
             device_code=device_code or "",
         )
         self._kiosks[conn_id] = conn
-        await self.broadcast_admin("kiosk_connected", {"ip_address": ip_address, "device_code": device_code})
+        await self.broadcast_admin(
+            "kiosk_connected",
+            {"device_id": device_id, "ip_address": ip_address, "device_code": device_code},
+        )
 
         try:
             yield self._format_sse("connected", {"conn_id": conn_id, "status": "listening"})
@@ -61,7 +75,6 @@ class RealtimeHub:
                     msg = await asyncio.wait_for(conn.queue.get(), timeout=15.0)
                     yield msg
                 except asyncio.TimeoutError:
-                    # Comentario keep-alive para evitar corte de conexión en routers Wi-Fi
                     yield ": keepalive\n\n"
         finally:
             self._kiosks.pop(conn_id, None)
@@ -71,7 +84,8 @@ class RealtimeHub:
                 except Exception:
                     pass
             await self.broadcast_admin(
-                "kiosk_disconnected", {"ip_address": ip_address, "device_code": device_code}
+                "kiosk_disconnected",
+                {"device_id": device_id, "ip_address": ip_address, "device_code": device_code},
             )
 
     async def subscribe_admin(self) -> AsyncGenerator[str, None]:
@@ -90,16 +104,25 @@ class RealtimeHub:
         finally:
             self._admins.pop(admin_id, None)
 
+    async def notify_device_ids(
+        self,
+        device_ids: list[int],
+        event: str = "sync_playlist",
+        stagger_ms: int = 800,
+    ) -> int:
+        target_set = set(device_ids)
+        matched = [c for c in self._kiosks.values() if c.device_id in target_set]
+        for idx, conn in enumerate(matched):
+            payload = {"delay_ms": 200 + (idx * stagger_ms)} if event == "sync_playlist" else {}
+            self._enqueue_safe(conn.queue, self._format_sse(event, payload))
+        return len(matched)
+
     async def notify_kiosk_targets(
         self,
         targets: list[tuple[Optional[str], Optional[str]]],
         event: str = "sync_playlist",
         stagger_ms: int = 800,
     ) -> int:
-        """
-        Notifica únicamente a las pantallas indicadas por (ip_address, device_code),
-        escalonando `delay_ms` para no saturar la red local cuando hay muchos equipos.
-        """
         matched_conns: list[KioskConnection] = []
         seen_ids: set[str] = set()
 
@@ -117,16 +140,9 @@ class RealtimeHub:
 
         for idx, conn in enumerate(matched_conns):
             payload = {"delay_ms": 400 + (idx * stagger_ms)} if event == "sync_playlist" else {}
-            sse_text = self._format_sse(event, payload)
-            self._enqueue_safe(conn.queue, sse_text)
+            self._enqueue_safe(conn.queue, self._format_sse(event, payload))
 
         return len(matched_conns)
-
-    async def broadcast_all_kiosks(self, event: str = "sync_playlist") -> int:
-        for idx, conn in enumerate(self._kiosks.values()):
-            payload = {"delay_ms": 400 + (idx * 800)} if event == "sync_playlist" else {}
-            self._enqueue_safe(conn.queue, self._format_sse(event, payload))
-        return len(self._kiosks)
 
     async def broadcast_admin(self, event: str, data: dict[str, Any]) -> None:
         if not self._admins:

@@ -71,8 +71,17 @@ export default function App() {
     return unsubscribe;
   }, [loadAll]);
 
+  const approvedCount = devices.filter((d) => (d.auth_status || 'approved') === 'approved').length;
+  const pendingCount = devices.filter((d) => d.auth_status === 'pending').length;
+
   const navItems = [
-    { id: 'screens', label: 'Pantallas y Dispositivos', icon: Monitor, badge: devices.length },
+    {
+      id: 'screens',
+      label: 'Pantallas y Dispositivos',
+      icon: Monitor,
+      badge: approvedCount,
+      pendingBadge: pendingCount,
+    },
     { id: 'playlists', label: 'Playlists y Programación', icon: ListVideo, badge: playlists.length },
     { id: 'media', label: 'Biblioteca Multimedia', icon: Film, badge: mediaList.length },
   ];
@@ -110,12 +119,22 @@ export default function App() {
                     <Icon className="h-4 w-4" />
                     {item.label}
                   </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-xs ${
-                      isActive ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {item.badge}
+                  <span className="flex items-center gap-1.5">
+                    {item.pendingBadge > 0 && (
+                      <span
+                        title={`${item.pendingBadge} solicitud(es) pendiente(s) de aprobación`}
+                        className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-slate-950 animate-pulse"
+                      >
+                        +{item.pendingBadge}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs ${
+                        isActive ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
                   </span>
                 </button>
               );

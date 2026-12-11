@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 
 DeviceType = Literal["price_checker", "turn_display"]
+AuthStatusType = Literal["pending", "approved", "blocked"]
 
 
 # --- Media Schemas ---
@@ -81,6 +82,7 @@ class DeviceUpdate(BaseModel):
     zone: Optional[str] = Field(default=None, max_length=80)
     assigned_playlist_id: Optional[int] = None
     audio_enabled: Optional[bool] = None
+    auth_status: Optional[AuthStatusType] = None
     notes: Optional[str] = Field(default=None, max_length=255)
 
 
@@ -95,6 +97,7 @@ class BulkAssignRequest(BaseModel):
 class KioskStatusPayload(BaseModel):
     ip_address: Optional[str] = None
     device_code: Optional[str] = None
+    device_token: Optional[str] = None
     sync_status: str = "synced"
     sync_progress: int = Field(default=100, ge=0, le=100)
     playlist_version: Optional[int] = None

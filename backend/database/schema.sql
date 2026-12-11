@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS devices (
     sync_status VARCHAR(20) NOT NULL DEFAULT 'pending',
     sync_progress INTEGER NOT NULL DEFAULT 0,
     reported_playlist_version INTEGER,
+    auth_status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (auth_status IN ('pending', 'approved', 'blocked')),
+    device_token VARCHAR(80) UNIQUE,
+    pairing_code VARCHAR(12),
+    user_agent VARCHAR(255),
     notes VARCHAR(255),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

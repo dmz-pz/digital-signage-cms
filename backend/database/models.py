@@ -117,6 +117,14 @@ class Device(Base):
     sync_status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     sync_progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     reported_playlist_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    auth_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending"
+    )  # 'pending' | 'approved' | 'blocked'
+    device_token: Mapped[Optional[str]] = mapped_column(
+        String(80), unique=True, nullable=True, index=True
+    )
+    pairing_code: Mapped[Optional[str]] = mapped_column(String(12), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

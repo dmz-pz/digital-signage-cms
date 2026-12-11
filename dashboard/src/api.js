@@ -36,6 +36,10 @@ export const cmsApi = {
     request(`/devices/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   bulkAssignDevices: (payload) =>
     request('/devices/bulk-assign', { method: 'POST', body: JSON.stringify(payload) }),
+  approveDevice: (id, payload = {}) =>
+    request(`/devices/${id}/approve`, { method: 'POST', body: JSON.stringify(payload) }),
+  blockDevice: (id) => request(`/devices/${id}/block`, { method: 'POST' }),
+  resetDeviceToken: (id) => request(`/devices/${id}/reset-token`, { method: 'POST' }),
   syncDevice: (id) => request(`/devices/${id}/sync`, { method: 'POST' }),
   reloadDevice: (id) => request(`/devices/${id}/reload`, { method: 'POST' }),
   deleteDevice: (id) => request(`/devices/${id}`, { method: 'DELETE' }),

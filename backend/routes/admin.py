@@ -48,7 +48,9 @@ def resolve_base_url(request: Request) -> str:
 
 
 def compute_device_online(device: Device) -> bool:
-    if realtime_hub.is_device_connected(device.ip_address, device.device_code):
+    if device.auth_status == "blocked":
+        return False
+    if realtime_hub.is_device_connected(device.ip_address, device.device_code, device.id):
         return True
     if device.is_online and device.last_seen:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=120)
@@ -72,7 +74,7 @@ def serialize_media(media: MediaFile, base_url: str, playlists_count: int = 0) -
         "checksum_sha256": media.checksum_sha256,
         "file_size_bytes": media.file_size_bytes,
         "default_duration_sec": media.default_duration_sec,
-        "preview_url": f"{base_url}/api/v1/signage/media/{media.id}",
+        "preview_url": f"{base_url}/api/v1/signage/media/{media.id}?preview=1",
         "playlists_count": playlists_count,
         "created_at": media.created_at,
     }
@@ -117,7 +119,9 @@ def serialize_playlist(playlist: Playlist, base_url: str) -> dict:
 
 def serialize_device(device: Device) -> dict:
     online = compute_device_online(device)
-    sse_connected = realtime_hub.is_device_connected(device.ip_address, device.device_code)
+    sse_connected = realtime_hub.is_device_connected(
+        device.ip_address, device.device_code, device.id
+    )
     return {
         "id": device.id,
         "device_code": device.device_code,
@@ -138,6 +142,10 @@ def serialize_device(device: Device) -> dict:
             else None
         ),
         "audio_enabled": device.audio_enabled,
+        "auth_status": device.auth_status,
+        "pairing_code": device.pairing_code,
+        "user_agent": device.user_agent,
+        "has_token": bool(device.device_token),
         "is_online": online,
         "sse_connected": sse_connected,
         "last_seen": device.last_seen,
@@ -155,11 +163,15 @@ def serialize_device(device: Device) -> dict:
 # ==============================================================================
 @router.get("/overview")
 def get_admin_overview(db: Session = Depends(get_db)):
-    devices = db.query(Device).options(joinedload(Device.assigned_playlist)).all()
-    online_count = sum(1 for d in devices if compute_device_online(d))
-    checkers_count = sum(1 for d in devices if d.device_type == "price_checker")
-    turns_count = sum(1 for d in devices if d.device_type == "turn_display")
-    unassigned_count = sum(1 for d in devices if d.assigned_playlist_id is None)
+    all_devices = db.query(Device).options(joinedload(Device.assigned_playlist)).all()
+    approved_devices = [d for d in all_devices if d.auth_status == "approved"]
+    pending_count = sum(1 for d in all_devices if d.auth_status == "pending")
+    blocked_count = sum(1 for d in all_devices if d.auth_status == "blocked")
+
+    online_count = sum(1 for d in approved_devices if compute_device_online(d))
+    checkers_count = sum(1 for d in approved_devices if d.device_type == "price_checker")
+    turns_count = sum(1 for d in approved_devices if d.device_type == "turn_display")
+    unassigned_count = sum(1 for d in approved_devices if d.assigned_playlist_id is None)
 
     media_count = db.query(func.count(MediaFile.id)).scalar() or 0
     total_bytes = db.query(func.coalesce(func.sum(MediaFile.file_size_bytes), 0)).scalar() or 0
@@ -177,12 +189,14 @@ def get_admin_overview(db: Session = Depends(get_db)):
 
     return {
         "devices": {
-            "total": len(devices),
+            "total": len(approved_devices),
             "online": online_count,
-            "offline": len(devices) - online_count,
+            "offline": len(approved_devices) - online_count,
             "price_checkers": checkers_count,
             "turn_displays": turns_count,
             "unassigned": unassigned_count,
+            "pending": pending_count,
+            "blocked": blocked_count,
         },
         "media": {
             "total": media_count,
@@ -524,16 +538,17 @@ async def update_playlist(
     playlist.version += 1
     playlist.updated_at = datetime.now(timezone.utc)
 
-    targets: list[tuple[Optional[str], Optional[str]]] = []
+    device_ids: list[int] = []
     for dev in playlist.devices:
-        dev.sync_status = "pending"
-        targets.append((dev.ip_address, dev.device_code))
+        if dev.auth_status == "approved":
+            dev.sync_status = "pending"
+            device_ids.append(dev.id)
 
     db.commit()
 
     notified = 0
-    if targets:
-        notified = await realtime_hub.notify_kiosk_targets(targets, event="sync_playlist")
+    if device_ids:
+        notified = await realtime_hub.notify_device_ids(device_ids, event="sync_playlist")
 
     await realtime_hub.broadcast_admin(
         "playlist_updated", {"id": playlist.id, "version": playlist.version, "notified": notified}
@@ -636,6 +651,7 @@ async def create_device(payload: DeviceCreate, db: Session = Depends(get_db)):
         zone=payload.zone.strip() if payload.zone else None,
         assigned_playlist_id=payload.assigned_playlist_id,
         audio_enabled=payload.audio_enabled,
+        auth_status="approved",
         notes=payload.notes.strip() if payload.notes else None,
     )
     db.add(device)
@@ -678,6 +694,10 @@ async def update_device(device_id: int, payload: DeviceUpdate, db: Session = Dep
         device.sync_status = "pending"
     if "audio_enabled" in fields and payload.audio_enabled is not None:
         device.audio_enabled = payload.audio_enabled
+    if "auth_status" in fields and payload.auth_status:
+        device.auth_status = payload.auth_status
+        if payload.auth_status == "blocked":
+            device.is_online = False
     if "notes" in fields:
         device.notes = payload.notes.strip() if payload.notes else None
 
@@ -685,9 +705,90 @@ async def update_device(device_id: int, payload: DeviceUpdate, db: Session = Dep
     db.commit()
     db.refresh(device)
 
-    await realtime_hub.notify_kiosk_targets(
-        [(device.ip_address, device.device_code)], event="sync_playlist"
+    await realtime_hub.notify_device_ids([device.id], event="sync_playlist", stagger_ms=0)
+    await realtime_hub.broadcast_admin("device_updated", {"id": device.id})
+    return serialize_device(device)
+
+
+@router.post("/devices/{device_id}/approve")
+async def approve_device(
+    device_id: int,
+    payload: Optional[DeviceUpdate] = None,
+    db: Session = Depends(get_db),
+):
+    device = (
+        db.query(Device)
+        .options(joinedload(Device.assigned_playlist))
+        .filter(Device.id == device_id)
+        .first()
     )
+    if not device:
+        raise HTTPException(status_code=404, detail="Dispositivo no encontrado")
+
+    if payload:
+        fields = payload.model_fields_set
+        if "name" in fields and payload.name:
+            device.name = payload.name.strip()
+        if "device_code" in fields and payload.device_code:
+            device.device_code = payload.device_code.strip()
+        if "device_type" in fields and payload.device_type:
+            device.device_type = payload.device_type
+        if "queue_department" in fields:
+            device.queue_department = payload.queue_department or None
+        if "zone" in fields:
+            device.zone = payload.zone.strip() if payload.zone else None
+        if "assigned_playlist_id" in fields:
+            device.assigned_playlist_id = payload.assigned_playlist_id
+
+    device.auth_status = "approved"
+    device.sync_status = "pending"
+    device.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(device)
+
+    notified = await realtime_hub.notify_device_ids([device.id], event="sync_playlist", stagger_ms=0)
+    await realtime_hub.broadcast_admin("device_updated", {"id": device.id, "auth_status": "approved"})
+    return {**serialize_device(device), "notified_live": notified > 0}
+
+
+@router.post("/devices/{device_id}/block")
+async def block_device(device_id: int, db: Session = Depends(get_db)):
+    device = (
+        db.query(Device)
+        .options(joinedload(Device.assigned_playlist))
+        .filter(Device.id == device_id)
+        .first()
+    )
+    if not device:
+        raise HTTPException(status_code=404, detail="Dispositivo no encontrado")
+
+    device.auth_status = "blocked"
+    device.is_online = False
+    device.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(device)
+
+    notified = await realtime_hub.notify_device_ids([device.id], event="sync_playlist", stagger_ms=0)
+    await realtime_hub.broadcast_admin("device_updated", {"id": device.id, "auth_status": "blocked"})
+    return {**serialize_device(device), "notified_live": notified > 0}
+
+
+@router.post("/devices/{device_id}/reset-token")
+async def reset_device_token(device_id: int, db: Session = Depends(get_db)):
+    device = (
+        db.query(Device)
+        .options(joinedload(Device.assigned_playlist))
+        .filter(Device.id == device_id)
+        .first()
+    )
+    if not device:
+        raise HTTPException(status_code=404, detail="Dispositivo no encontrado")
+
+    device.device_token = None
+    device.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(device)
+
     await realtime_hub.broadcast_admin("device_updated", {"id": device.id})
     return serialize_device(device)
 
@@ -713,7 +814,7 @@ async def bulk_assign_devices(payload: BulkAssignRequest, db: Session = Depends(
         targets.append((dev.ip_address, dev.device_code))
 
     db.commit()
-    notified = await realtime_hub.notify_kiosk_targets(targets, event="sync_playlist")
+    notified = await realtime_hub.notify_device_ids([d.id for d in devices], event="sync_playlist")
     await realtime_hub.broadcast_admin("device_updated", {"bulk_count": len(devices)})
     return {"updated": len(devices), "notified_live": notified}
 
@@ -724,9 +825,7 @@ async def trigger_device_sync(device_id: int, db: Session = Depends(get_db)):
     if not device:
         raise HTTPException(status_code=404, detail="Dispositivo no encontrado")
 
-    notified = await realtime_hub.notify_kiosk_targets(
-        [(device.ip_address, device.device_code)], event="sync_playlist", stagger_ms=0
-    )
+    notified = await realtime_hub.notify_device_ids([device.id], event="sync_playlist", stagger_ms=0)
     return {"ok": True, "notified_live": notified > 0}
 
 
@@ -736,9 +835,7 @@ async def trigger_device_reload(device_id: int, db: Session = Depends(get_db)):
     if not device:
         raise HTTPException(status_code=404, detail="Dispositivo no encontrado")
 
-    notified = await realtime_hub.notify_kiosk_targets(
-        [(device.ip_address, device.device_code)], event="force_reload", stagger_ms=0
-    )
+    notified = await realtime_hub.notify_device_ids([device.id], event="force_reload", stagger_ms=0)
     return {"ok": True, "notified_live": notified > 0}
 
 
