@@ -381,118 +381,140 @@ export default function PlaylistsView({ playlists, mediaList, onRefresh, notify 
                           }
                           setDragIndex(null);
                         }}
-                        className={`flex flex-col gap-3 rounded-xl border p-3 transition sm:flex-row sm:items-center ${
+                        className={`flex flex-col gap-3 rounded-xl border p-3 transition ${
                           it.is_enabled
                             ? 'border-slate-800 bg-slate-950/80'
                             : 'border-slate-800/50 bg-slate-950/30 opacity-60'
                         }`}
                       >
-                        <div className="flex items-center gap-3 flex-1 min-w-0">
-                          <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-slate-500" />
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-bold text-slate-300">
-                            {idx + 1}
-                          </span>
+                        {/* Fila superior: preview, información y acciones rápidas */}
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 flex-1 min-w-0">
+                            <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-slate-500" />
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-bold text-slate-300">
+                              {idx + 1}
+                            </span>
 
-                          <div className="h-11 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-900 border border-slate-800">
-                            {m &&
-                              (isVideo ? (
-                                <video
-                                  src={m.preview_url}
-                                  muted
-                                  preload="metadata"
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <img
-                                  src={m.preview_url}
-                                  alt={m.title}
-                                  className="h-full w-full object-cover"
-                                />
-                              ))}
+                            <div className="h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-900 border border-slate-800">
+                              {m &&
+                                (isVideo ? (
+                                  <video
+                                    src={m.preview_url}
+                                    muted
+                                    preload="metadata"
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <img
+                                    src={m.preview_url}
+                                    alt={m.title}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ))}
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-medium text-slate-100">
+                                {m?.title || `Archivo #${it.media_id}`}
+                              </p>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                                <span className="uppercase">{m?.media_type}</span>
+                                {m && <span>• {formatBytes(m.file_size_bytes)}</span>}
+                              </div>
+                            </div>
                           </div>
 
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-slate-100">
-                              {m?.title || `Archivo #${it.media_id}`}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                              <span className="uppercase">{m?.media_type}</span>
-                              {m && <span>• {formatBytes(m.file_size_bytes)}</span>}
-                            </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={it.is_enabled}
+                              onChange={(e) =>
+                                updateDraftItem(idx, { is_enabled: e.target.checked })
+                              }
+                              title="Activar / Pausar este ítem"
+                              className="h-4 w-4 cursor-pointer rounded border-slate-700 bg-slate-900 text-indigo-600"
+                            />
+
+                            <button
+                              type="button"
+                              onClick={() => moveItem(idx, idx - 1)}
+                              disabled={idx === 0}
+                              title="Subir en la secuencia"
+                              className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveItem(idx, idx + 1)}
+                              disabled={idx === draft.items.length - 1}
+                              title="Bajar en la secuencia"
+                              className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeDraftItem(idx)}
+                              title="Quitar de la playlist"
+                              className="rounded p-1.5 text-slate-400 hover:bg-rose-600/20 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
 
-                        {/* Duración, Vigencia y Orden */}
-                        <div className="flex flex-wrap items-center gap-2">
-                          {!isVideo && (
-                            <label
-                              title="Segundos en pantalla"
-                              className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300"
-                            >
-                              <Clock className="h-3 w-3 text-slate-400" />
-                              <input
-                                type="number"
-                                min={3}
-                                max={600}
-                                value={it.custom_duration_sec}
-                                placeholder={String(m?.default_duration_sec || 8)}
-                                onChange={(e) =>
-                                  updateDraftItem(idx, { custom_duration_sec: e.target.value })
-                                }
-                                className="w-11 bg-transparent text-center text-white focus:outline-none"
-                              />
-                              <span>s</span>
-                            </label>
-                          )}
-
-                          <input
-                            type="datetime-local"
-                            value={it.starts_at}
-                            onChange={(e) => updateDraftItem(idx, { starts_at: e.target.value })}
-                            title="Inicio programado opcional"
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
-                          />
-                          <input
-                            type="datetime-local"
-                            value={it.ends_at}
-                            onChange={(e) => updateDraftItem(idx, { ends_at: e.target.value })}
-                            title="Fin programado opcional"
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
-                          />
-
-                          <input
-                            type="checkbox"
-                            checked={it.is_enabled}
-                            onChange={(e) =>
-                              updateDraftItem(idx, { is_enabled: e.target.checked })
+                        {/* Fila inferior: duración y vigencia programada */}
+                        <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-800/70 pt-2.5">
+                          <label
+                            title={
+                              isVideo
+                                ? 'Duración máxima opcional en segundos (déjalo vacío para reproducir el video completo)'
+                                : 'Segundos en pantalla'
                             }
-                            title="Activar / Pausar este ítem"
-                            className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-indigo-600"
-                          />
+                            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300"
+                          >
+                            <Clock className="h-3.5 w-3.5 text-slate-400" />
+                            <span className="text-[11px] text-slate-400">
+                              {isVideo ? 'Duración máx.:' : 'Duración:'}
+                            </span>
+                            <input
+                              type="number"
+                              min={3}
+                              max={3600}
+                              value={it.custom_duration_sec}
+                              placeholder={
+                                isVideo ? 'Auto' : String(m?.default_duration_sec || 8)
+                              }
+                              onChange={(e) =>
+                                updateDraftItem(idx, { custom_duration_sec: e.target.value })
+                              }
+                              className="w-14 bg-transparent text-center font-medium text-white placeholder:text-slate-500 focus:outline-none"
+                            />
+                            <span>s</span>
+                          </label>
 
-                          <button
-                            type="button"
-                            onClick={() => moveItem(idx, idx - 1)}
-                            disabled={idx === 0}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => moveItem(idx, idx + 1)}
-                            disabled={idx === draft.items.length - 1}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeDraftItem(idx)}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-600/20 hover:text-rose-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                            <span>Desde:</span>
+                            <input
+                              type="datetime-local"
+                              value={it.starts_at}
+                              onChange={(e) => updateDraftItem(idx, { starts_at: e.target.value })}
+                              title="Inicio programado opcional"
+                              className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 focus:border-indigo-500 focus:outline-none"
+                            />
+                          </label>
+
+                          <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                            <span>Hasta:</span>
+                            <input
+                              type="datetime-local"
+                              value={it.ends_at}
+                              onChange={(e) => updateDraftItem(idx, { ends_at: e.target.value })}
+                              title="Fin programado opcional"
+                              className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 focus:border-indigo-500 focus:outline-none"
+                            />
+                          </label>
                         </div>
                       </div>
                     );
