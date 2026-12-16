@@ -8,7 +8,7 @@ if str(BASE_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_BACKEND_DIR))
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -68,17 +68,20 @@ def health_check():
 
 
 # Servir el build de producción del Dashboard React si existe `dashboard/dist`
-DASHBOARD_DIST = PROJECT_ROOT / "dashboard" / "dist"
+DASHBOARD_DIST = (PROJECT_ROOT / "dashboard" / "dist").resolve()
 if DASHBOARD_DIST.exists():
     assets_dir = DASHBOARD_DIST / "assets"
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="dashboard-assets")
 
-    @app.get("/{full_path:path}")
+    @app.get("/{full_path:path}", include_in_schema=False)
     def serve_spa(full_path: str):
-        candidate = DASHBOARD_DIST / full_path
-        if full_path and candidate.exists() and candidate.is_file():
-            return FileResponse(candidate)
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Endpoint API no encontrado")
+        if full_path:
+            candidate = (DASHBOARD_DIST / full_path).resolve()
+            if candidate.is_relative_to(DASHBOARD_DIST) and candidate.is_file():
+                return FileResponse(candidate)
         return FileResponse(DASHBOARD_DIST / "index.html")
 
 
